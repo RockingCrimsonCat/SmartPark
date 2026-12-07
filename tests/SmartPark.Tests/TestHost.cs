@@ -74,7 +74,7 @@ public sealed class TestHost
 
     public BookingsController Bookings() => WithUser(new BookingsController(Db, Pricing, Payments, Catalog, Outbox));
 
-    public PaymentsController PaymentsApi() => WithUser(new PaymentsController(Db, Payments, Pricing));
+    public PaymentsController PaymentsApi() => WithUser(new PaymentsController(Db, Payments, Sessions));
 
     private T WithUser<T>(T controller) where T : ControllerBase
     {

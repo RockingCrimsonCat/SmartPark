@@ -416,7 +416,8 @@ export function PayPage() {
       <p>Паркінг: <b>{data.parking}</b></p>
       <p>Авто: <b>{data.plate}</b>, в’їзд {formatDate(data.entryTime)}</p>
       <p className="big">До сплати: {money(data.amount)}</p>
-      {data.paidAt ? <p className="ok-text">Оплачено {formatDate(data.paidAt)}</p> : <button onClick={pay}>Оплатити</button>}
+      {data.paidAt && <p className="ok-text">Оплачено {formatDate(data.paidAt)}</p>}
+      {data.amount > 0 && <button onClick={pay}>{data.paidAt ? 'Доплатити' : 'Оплатити'}</button>}
       {result && <p>{result}</p>}
     </div>
   );

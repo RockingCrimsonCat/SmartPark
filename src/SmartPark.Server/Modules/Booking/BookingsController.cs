@@ -70,13 +70,7 @@ public class BookingsController : ControllerBase
         if (!await _catalog.IsActiveAsync(r.ParkingId))
             return BadRequest(new { error = "Паркінг недоступний" });
 
-        // Перевірка ємності: кількість місць типу мінус бронювання, що перетинаються з інтервалом.
-        var capacity = await _db.Spots.CountAsync(s => s.ParkingId == r.ParkingId && s.Type == r.SpotType &&
-            s.Status != SpotStatus.Blocked && s.Status != SpotStatus.Maintenance);
-        var overlapping = await _db.Bookings.CountAsync(b => b.ParkingId == r.ParkingId && b.SpotType == r.SpotType &&
-            (b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Activated) &&
-            b.StartTime < end && b.EndTime > start);
-        if (overlapping >= Math.Max(1, capacity / 2)) // під бронювання віддається не більше половини місць
+        if (!await HasCapacityAsync(r.ParkingId, r.SpotType, start, end, null))
             return Conflict(new { error = "Немає вільних місць для бронювання на цей час" });
 
         var price = await _pricing.CalculateAsync(r.ParkingId, start, end) + ServiceFee;
@@ -104,6 +98,22 @@ public class BookingsController : ControllerBase
         return Ok(booking);
     }
 
+    /// <summary>
+    /// Перевірка ємності: під бронювання віддається не більше половини місць потрібного типу.
+    /// Якщо місць цього типу немає зовсім – бронювання неможливе (BR-03).
+    /// </summary>
+    private async Task<bool> HasCapacityAsync(Guid parkingId, SpotType type, DateTime start, DateTime end, Guid? exceptId)
+    {
+        var capacity = await _db.Spots.CountAsync(s => s.ParkingId == parkingId && s.Type == type &&
+            s.Status != SpotStatus.Blocked && s.Status != SpotStatus.Maintenance);
+        if (capacity == 0) return false;
+        var overlapping = await _db.Bookings.CountAsync(b => b.ParkingId == parkingId && b.SpotType == type &&
+            b.Id != exceptId &&
+            (b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Activated) &&
+            b.StartTime < end && b.EndTime > start);
+        return overlapping < Math.Max(1, capacity / 2);
+    }
+
     /// <summary>Скасування: не пізніше ніж за 1 годину – повне повернення коштів.</summary>
     [HttpPost("{id:guid}/cancel")]
     public async Task<IActionResult> Cancel(Guid id)
@@ -113,11 +123,19 @@ public class BookingsController : ControllerBase
         if (b.Status != BookingStatus.Confirmed) return BadRequest(new { error = "Бронювання не можна скасувати" });
 
         b.Status = BookingStatus.Cancelled;
-        if (b.PaymentId is not null && b.StartTime - DateTime.UtcNow >= TimeSpan.FromHours(1))
+        if (b.StartTime - DateTime.UtcNow >= TimeSpan.FromHours(1))
         {
-            _db.Refunds.Add(new Refund { PaymentId = b.PaymentId.Value, Amount = b.Price, Reason = "Скасування бронювання", CreatedBy = "system" });
-            var payment = await _db.Payments.FindAsync(b.PaymentId.Value);
-            if (payment is not null) payment.Status = PaymentStatus.Refunded;
+            // Повертається кожен платіж бронювання (основний і за продовження) у межах його суми (BR-05).
+            var payments = await _db.Payments.Where(p => p.Purpose == PaymentPurpose.Booking && p.ReferenceId == b.Id &&
+                p.Status == PaymentStatus.Succeeded && p.Amount > 0).ToListAsync();
+            foreach (var payment in payments)
+            {
+                var refunded = await _db.Refunds.Where(x => x.PaymentId == payment.Id).SumAsync(x => x.Amount);
+                if (payment.Amount - refunded > 0)
+                    _db.Refunds.Add(new Refund { PaymentId = payment.Id, Amount = payment.Amount - refunded,
+                        Reason = "Скасування бронювання", CreatedBy = "system" });
+                payment.Status = PaymentStatus.Refunded;
+            }
         }
         _outbox.Add(new BookingCancelled(b.Id, b.UserId, "Скасовано користувачем"));
         await _db.SaveChangesAsync();
@@ -132,8 +150,12 @@ public class BookingsController : ControllerBase
         var b = await _db.Bookings.FirstOrDefaultAsync(x => x.Id == id && x.UserId == userId);
         if (b is null) return NotFound();
         var newEnd = r.NewEndTime.AsUtc();
-        if (b.Status is not (BookingStatus.Confirmed or BookingStatus.Activated) || newEnd <= b.EndTime)
+        if (b.Status is not (BookingStatus.Confirmed or BookingStatus.Activated) || newEnd <= b.EndTime ||
+            newEnd - b.StartTime > TimeSpan.FromDays(7))
             return BadRequest(new { error = "Продовження неможливе" });
+        // На додатковий інтервал теж мають бути вільні місця (BR-04).
+        if (!await HasCapacityAsync(b.ParkingId, b.SpotType, b.EndTime, newEnd, b.Id))
+            return Conflict(new { error = "Немає вільних місць для продовження на цей час" });
 
         var extra = await _pricing.CalculateAsync(b.ParkingId, b.EndTime, newEnd);
         var payment = await _payments.ChargeAsync(userId, PaymentPurpose.Booking, b.Id, extra, $"Продовження бронювання {b.Plate}");

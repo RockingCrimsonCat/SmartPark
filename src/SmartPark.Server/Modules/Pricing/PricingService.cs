@@ -31,8 +31,8 @@ public class PricingService : IPricingService
         // Версія тарифу береться на момент в’їзду: зміна тарифу не впливає на відкриті сесії.
         var version = await GetActiveVersionAsync(parkingId, from, ct)
                       ?? throw new InvalidOperationException("Для паркінгу не налаштовано тариф");
-        // У БД час зберігається в UTC, а денний/нічний тариф визначається за київським часом.
-        return PriceCalculator.Calculate(version, LocalTime.FromUtc(from), LocalTime.FromUtc(to));
+        // Тривалість рахується в UTC, а денний/нічний тариф визначається за київським часом (BR-07).
+        return PriceCalculator.Calculate(version, from.AsUtc(), to.AsUtc(), LocalTime.FromUtc);
     }
 }
 

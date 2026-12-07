@@ -5,6 +5,7 @@ using SmartPark.Data;
 using SmartPark.Data.Models;
 using SmartPark.Server.Infrastructure.Security;
 using SmartPark.Server.Modules.Pricing;
+using SmartPark.Server.Modules.Session;
 
 namespace SmartPark.Server.Modules.Payment;
 
@@ -16,13 +17,13 @@ public class PaymentsController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly IPaymentService _payments;
-    private readonly IPricingService _pricing;
+    private readonly SessionService _sessions;
 
-    public PaymentsController(AppDbContext db, IPaymentService payments, IPricingService pricing)
+    public PaymentsController(AppDbContext db, IPaymentService payments, SessionService sessions)
     {
         _db = db;
         _payments = payments;
-        _pricing = pricing;
+        _sessions = sessions;
     }
 
     /// <summary>Інформація для сторінки оплати гостя за QR-кодом (без реєстрації).</summary>
@@ -33,9 +34,10 @@ public class PaymentsController : ControllerBase
         var s = await _db.Sessions.AsNoTracking().FirstOrDefaultAsync(x => x.Id == sessionId);
         if (s is null) return NotFound();
         var parking = await _db.Parkings.AsNoTracking().FirstAsync(p => p.Id == s.ParkingId);
-        var amount = s.Status == SessionStatus.Active || s.Status == SessionStatus.AwaitingPayment
-            ? await _pricing.CalculateAsync(s.ParkingId, s.EntryTime, DateTime.UtcNow)
-            : s.Amount;
+        // Сума до сплати враховує бронювання, абонемент і попередні оплати (BR-01, BR-02).
+        var amount = s.Status is SessionStatus.Active or SessionStatus.AwaitingPayment or SessionStatus.Unpaid
+            ? await _sessions.AmountDueAsync(s, s.ExitTime ?? DateTime.UtcNow)
+            : 0m;
         return Ok(new { s.Id, s.Plate, s.EntryTime, s.Status, s.PaidAt, parking = parking.Name, amount });
     }
 
@@ -53,13 +55,14 @@ public class PaymentsController : ControllerBase
             return BadRequest(new { error = "Сесію вже закрито" });
 
         var to = s.Status == SessionStatus.Unpaid && s.ExitTime is not null ? s.ExitTime.Value : DateTime.UtcNow;
-        var amount = await _pricing.CalculateAsync(s.ParkingId, s.EntryTime, to);
+        var amount = await _sessions.AmountDueAsync(s, to);
+        if (amount <= 0) return BadRequest(new { error = "Сплачувати нічого не потрібно" });
         var payment = await _payments.ChargeAsync(null, PaymentPurpose.Session, s.Id, amount, $"Паркування {s.Plate}");
         if (payment.Status == PaymentStatus.Succeeded)
         {
             s.PaidAt = DateTime.UtcNow;
             s.PaymentId = payment.Id;
-            s.Amount = amount;
+            s.Amount += amount;
             if (s.Status == SessionStatus.Unpaid) s.Status = SessionStatus.Closed;
         }
         await _db.SaveChangesAsync();

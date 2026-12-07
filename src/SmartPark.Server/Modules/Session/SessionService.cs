@@ -68,7 +68,9 @@ public class SessionService
         if (await _db.Blacklist.AnyAsync(b => b.Plate == plate, ct))
             return new GateDecision(GateDecisionType.Deny, "В’їзд заборонено");
 
-        if (await _db.Sessions.AnyAsync(s => s.Plate == plate && s.Status == SessionStatus.Active, ct))
+        // Автомобіль, що очікує оплати на виїзді, теж фізично на паркінгу (BR-06).
+        if (await _db.Sessions.AnyAsync(s => s.Plate == plate &&
+                (s.Status == SessionStatus.Active || s.Status == SessionStatus.AwaitingPayment), ct))
             return new GateDecision(GateDecisionType.Deny, "Автомобіль уже на паркінгу");
 
         var now = r.DetectedAt.AsUtc();
@@ -136,13 +138,15 @@ public class SessionService
         }
 
         var now = r.DetectedAt.AsUtc();
-        var amount = await CalculateAmountAsync(session, now, ct);
 
         // Гість уже оплатив за QR-кодом або в паркоматі – є 15 хвилин на виїзд.
+        // Після цього доплачується лише різниця, а не повна сума ще раз (BR-01).
         var paidRecently = session.PaidAt is not null && now - session.PaidAt <= PaidExitWindow;
-        if (!paidRecently) session.Amount = amount;
+        var total = await CalculateAmountAsync(session, now, ct);
+        var amount = paidRecently ? 0m : Math.Max(0m, total - await PaidSoFarAsync(session.Id, ct));
+        if (!paidRecently) session.Amount = total;
 
-        if (amount > 0 && !paidRecently)
+        if (amount > 0)
         {
             if (session.OwnerId is null)
             {
@@ -180,6 +184,19 @@ public class SessionService
         }
         return await _pricing.CalculateAsync(session.ParkingId, session.EntryTime, exitTime, ct);
     }
+
+    /// <summary>Сума, яку ще потрібно сплатити за сесію на момент at (з урахуванням бронювання, абонемента й оплат).</summary>
+    public async Task<decimal> AmountDueAsync(ParkingSession session, DateTime at, CancellationToken ct = default)
+    {
+        var total = await CalculateAmountAsync(session, at, ct);
+        return Math.Max(0m, total - await PaidSoFarAsync(session.Id, ct));
+    }
+
+    /// <summary>Сума успішних оплат за сесію (за QR, у паркоматі чи автоматично).</summary>
+    private Task<decimal> PaidSoFarAsync(Guid sessionId, CancellationToken ct) =>
+        _db.Payments.Where(p => p.Purpose == PaymentPurpose.Session && p.ReferenceId == sessionId &&
+                                p.Status == PaymentStatus.Succeeded)
+            .SumAsync(p => p.Amount, ct);
 
     /// <summary>Ручний в’їзд оператором, якщо номер не розпізнано (обов’язкова причина – пишеться в аудит).</summary>
     public async Task<GateDecision> ManualEntryAsync(Guid parkingId, string plate, string laneCode, string reason,
@@ -250,8 +267,8 @@ public class SessionService
                     failed++;
                     continue;
                 }
-                var amount = await CalculateAmountAsync(s, time, ct);
-                s.Amount = amount;
+                s.Amount = await CalculateAmountAsync(s, time, ct);
+                var amount = await AmountDueAsync(s, time, ct);
                 var status = SessionStatus.Closed;
                 if (amount > 0 && s.OwnerId is not null)
                 {
