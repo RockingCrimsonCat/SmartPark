@@ -8,7 +8,7 @@ RUN dotnet restore src/SmartPark.Server/SmartPark.Server.csproj
 COPY src/ src/
 RUN dotnet publish src/SmartPark.Server/SmartPark.Server.csproj -c Release -o /app --no-restore
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
 # Часові пояси (київський час для тарифів). Шрифт для PDF-чеків (Lato) вбудований у QuestPDF.
 RUN apt-get update && apt-get install -y --no-install-recommends tzdata \
     && rm -rf /var/lib/apt/lists/*
