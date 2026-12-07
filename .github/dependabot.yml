@@ -1,0 +1,17 @@
+# Щотижнева перевірка оновлень залежностей і базових образів (патчі безпеки).
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: "/"
+    schedule: { interval: weekly }
+    groups:
+      dotnet: { patterns: ["Microsoft.*", "Npgsql.*"] }
+  - package-ecosystem: npm
+    directory: "/client"
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directories: ["/src/SmartPark.Server", "/src/SmartPark.Simulator", "/client"]
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule: { interval: monthly }

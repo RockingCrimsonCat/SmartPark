@@ -104,7 +104,7 @@ public class ReceiptService
         {
             page.Size(PageSizes.A6);
             page.Margin(16);
-            page.DefaultTextStyle(t => t.FontSize(9).FontFamily("DejaVu Sans"));
+            page.DefaultTextStyle(t => t.FontSize(9).FontFamily("Lato"));
             page.Content().Column(col =>
             {
                 col.Spacing(4);

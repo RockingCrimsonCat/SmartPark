@@ -1,6 +1,6 @@
 # SmartPark – типова інформаційна система мережі інтелектуальних паркінгів
 
-Прототип (MVP): модульний моноліт ASP.NET Core 8 + PostgreSQL 16 + React, симулятор обладнання паркінгу.
+Прототип (MVP): модульний моноліт ASP.NET Core 10 (LTS) + PostgreSQL 16 + React 19, симулятор обладнання паркінгу.
 
 ## Запуск
 
@@ -52,6 +52,8 @@ docker compose --profile auto-sim run --rm simulator --script "1:AA1234BB;3;o;1:
 Номер `BX6666XX` – у чорному списку.
 
 ## Розробка без Docker
+
+Потрібні .NET SDK 10.0 і Node.js 24 LTS (або 22.12+).
 
 ```bash
 dotnet build SmartPark.sln

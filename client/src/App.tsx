@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { Link, Navigate, NavLink, Route, Routes } from 'react-router-dom';
 import { api, formatDate, NotificationItem, post } from './api';
 import { STAFF_ROLES, useAuth } from './auth';
@@ -79,7 +79,7 @@ export default function App() {
   );
 }
 
-function Protected({ children, staff }: { children: JSX.Element; staff?: boolean }) {
+function Protected({ children, staff }: { children: ReactElement; staff?: boolean }) {
   const { user, hasRole } = useAuth();
   if (!user) return <Navigate to="/login" />;
   if (staff && !hasRole(...STAFF_ROLES)) return <p>Недостатньо прав.</p>;
