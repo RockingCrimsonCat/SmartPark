@@ -130,13 +130,44 @@ public class DeviceOfflineHandler : IEventHandler<DeviceWentOffline>
         var open = await _db.Incidents.AnyAsync(i => i.DeviceId == e.DeviceId && i.Status != IncidentStatus.Closed, ct);
         if (open) return; // повторна тривога об’єднується з відкритим інцидентом
 
+        // У назві – паркінг: коди пристроїв (BAR-IN-1 тощо) однакові на різних паркінгах (EX-02).
+        var parking = await _db.Parkings.AsNoTracking().Where(p => p.Id == e.ParkingId).Select(p => p.Name)
+            .FirstOrDefaultAsync(ct) ?? "невідомий паркінг";
         var incident = new Data.Models.Incident
         {
             ParkingId = e.ParkingId, DeviceId = e.DeviceId, Priority = IncidentPriority.High,
-            Title = $"Пристрій {e.DeviceCode} не на зв’язку",
+            Title = $"{parking}: пристрій {e.DeviceCode} не на зв’язку",
             Description = "Створено автоматично: немає heartbeat понад 90 секунд."
         };
         _db.Incidents.Add(incident);
         _outbox.Add(new IncidentCreated(incident.Id, incident.ParkingId, incident.Title, incident.Priority.ToString()));
+    }
+}
+
+/// <summary>
+/// Обробник події DeviceBackOnline: автоматичний інцидент «не на зв’язку» переводиться у стан
+/// «Вирішено» з коментарем, щоб оператори не закривали вручну тривоги, які вже неактуальні (EX-03).
+/// Інциденти, взяті в роботу техніком, не змінюються.
+/// </summary>
+public class DeviceBackOnlineHandler : IEventHandler<DeviceBackOnline>
+{
+    private readonly AppDbContext _db;
+
+    public DeviceBackOnlineHandler(AppDbContext db) => _db = db;
+
+    public async Task HandleAsync(DeviceBackOnline e, CancellationToken ct)
+    {
+        var open = await _db.Incidents.Where(i => i.DeviceId == e.DeviceId && i.Status == IncidentStatus.New)
+            .ToListAsync(ct);
+        foreach (var i in open)
+        {
+            i.Status = IncidentStatus.Resolved;
+            i.ResolvedAt = DateTime.UtcNow;
+            _db.IncidentComments.Add(new IncidentComment
+            {
+                IncidentId = i.Id, Author = "system",
+                Text = $"Пристрій {e.DeviceCode} відновив зв’язок – інцидент вирішено автоматично."
+            });
+        }
     }
 }

@@ -64,7 +64,14 @@ public class DevicesController : ControllerBase
     public async Task<IActionResult> Open(Guid id, OpenBarrierRequest r)
     {
         if (string.IsNullOrWhiteSpace(r.Reason)) return BadRequest(new { error = "Вкажіть причину" });
-        await _devices.OpenBarrierManuallyAsync(id, r.Reason, User.Identity?.Name ?? "operator");
+        try
+        {
+            await _devices.OpenBarrierManuallyAsync(id, r.Reason, User.Identity?.Name ?? "operator");
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { error = ex.Message });
+        }
         return NoContent();
     }
 

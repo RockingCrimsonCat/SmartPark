@@ -20,7 +20,7 @@ public enum DeviceType { Camera, Barrier, Sensor, Display, Gateway }
 
 public enum DeviceStatus { Active, Maintenance, Faulty, Retired }
 
-public enum CommandStatus { Pending, Delivered }
+public enum CommandStatus { Pending, Delivered, Expired }
 
 public enum IncidentStatus { New, InProgress, Resolved, Closed }
 

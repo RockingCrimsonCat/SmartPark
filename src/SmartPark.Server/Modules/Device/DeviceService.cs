@@ -10,6 +10,9 @@ namespace SmartPark.Server.Modules.Device;
 /// <summary>Модуль Device: стан пристроїв, телеметрія, команди шлагбаумам.</summary>
 public class DeviceService
 {
+    /// <summary>Команда шлагбауму актуальна лише короткий час: застаріла не виконується (EX-01).</summary>
+    public static readonly TimeSpan CommandTtl = TimeSpan.FromSeconds(60);
+
     private readonly AppDbContext _db;
     private readonly ICatalogService _catalog;
     private readonly IOutbox _outbox;
@@ -57,20 +60,31 @@ public class DeviceService
         foreach (var d in devices)
         {
             d.LastHeartbeat = now;
-            if (d.Status == DeviceStatus.Faulty) d.Status = DeviceStatus.Active; // пристрій знову на зв’язку
+            if (d.Status == DeviceStatus.Faulty)
+            {
+                d.Status = DeviceStatus.Active; // пристрій знову на зв’язку
+                _outbox.Add(new DeviceBackOnline(d.Id, d.ParkingId, d.Code)); // модуль Incident закриє тривогу (EX-03)
+            }
         }
         await _db.SaveChangesAsync(ct);
     }
 
-    /// <summary>Команди, які edge-шлюз ще не забрав. Після видачі позначаються як доставлені.</summary>
+    /// <summary>
+    /// Команди, які edge-шлюз ще не забрав. Після видачі позначаються як доставлені.
+    /// Команди, старші за CommandTtl, позначаються як прострочені і не видаються: інакше після
+    /// відновлення зв’язку шлагбаум відкривався б за подіями годинної чи тижневої давнини (EX-01).
+    /// </summary>
     public async Task<List<DeviceCommandDto>> TakePendingCommandsAsync(Guid parkingId, CancellationToken ct = default)
     {
         var commands = await _db.DeviceCommands
             .Where(c => c.ParkingId == parkingId && c.Status == CommandStatus.Pending)
             .OrderBy(c => c.CreatedAt).ToListAsync(ct);
-        commands.ForEach(c => c.Status = CommandStatus.Delivered);
+        var limit = DateTime.UtcNow - CommandTtl;
+        foreach (var c in commands)
+            c.Status = c.CreatedAt < limit ? CommandStatus.Expired : CommandStatus.Delivered;
         await _db.SaveChangesAsync(ct);
-        return commands.Select(c => new DeviceCommandDto(c.Id, c.DeviceCode, c.Command, c.Reason)).ToList();
+        return commands.Where(c => c.Status == CommandStatus.Delivered)
+            .Select(c => new DeviceCommandDto(c.Id, c.DeviceCode, c.Command, c.Reason)).ToList();
     }
 
     /// <summary>Ручне відкриття шлагбаума оператором (FR-15) – причина обов’язкова.</summary>
@@ -78,6 +92,11 @@ public class DeviceService
     {
         var device = await _db.Devices.FirstOrDefaultAsync(d => d.Id == deviceId && d.Type == DeviceType.Barrier, ct)
                      ?? throw new KeyNotFoundException("Шлагбаум не знайдено");
+        // Якщо edge-шлюз паркінгу не на зв’язку, команда не буде доставлена – оператор має знати це одразу (EX-01).
+        var gatewayOnline = await _db.Devices.AnyAsync(d => d.ParkingId == device.ParkingId && d.Type == DeviceType.Gateway &&
+            d.LastHeartbeat != null && d.LastHeartbeat > DateTime.UtcNow - CommandTtl, ct);
+        if (!gatewayOnline)
+            throw new InvalidOperationException("Edge-шлюз паркінгу не на зв’язку – відкрийте шлагбаум на місці або через інтерком");
         _db.DeviceCommands.Add(new DeviceCommand
         {
             ParkingId = device.ParkingId, DeviceCode = device.Code, Command = "open",

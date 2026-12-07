@@ -25,4 +25,6 @@ public record PaymentCompleted(Guid PaymentId, Guid? UserId, string Purpose, Gui
 
 public record DeviceWentOffline(Guid DeviceId, Guid ParkingId, string DeviceCode) : IntegrationEvent;
 
+public record DeviceBackOnline(Guid DeviceId, Guid ParkingId, string DeviceCode) : IntegrationEvent;
+
 public record IncidentCreated(Guid IncidentId, Guid ParkingId, string Title, string Priority) : IntegrationEvent;

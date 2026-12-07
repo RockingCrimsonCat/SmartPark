@@ -95,6 +95,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<OutboxProcessor>()
 builder.Services.AddHostedService<EventDispatcher>();
 builder.Services.AddHostedService<DeviceMonitor>();
 builder.Services.AddHostedService<BookingExpiryService>();
+builder.Services.AddHostedService<DataRetentionService>();
 RegisterEventHandlers(builder.Services);
 
 // ---------- Реальний час ----------
